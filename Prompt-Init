@@ -1,0 +1,12 @@
+gmailに記載されている内容を証券分析という用途に利用するエージェントを作りたいです。
+で、実際エージェントをcodingするのはgemini cliです。
+ここでは、構築するエージェントをgemini cliに渡すために必要な要件定義を.md形式で作りたいです。
+
+まずは概要です。
+ブロックとしては以下で構成されます；
+ラズパイ：自宅プライベートネットワークに接続できる。24時間稼働している
+google workspace(gmailとgoogle drive)：gmailに届くメールがgemini apiに入力するデータ。ただし、gmailについては該当メールを抽出する必要がある。google driveについてはgemini apiが分析結果を出力したり、過去・現在に分析した結果をreadする
+GCP：ラズパイとgoogle workspaceがやりとりをする際に利用するハブサービス。主にラズパイとgoogle workspaceを連携するためのアカウント認証や権限付与を行う。当然にgemini apiも利用する
+
+
+これらを踏まえ、どの様な項目について整理すればgemini cliさんが迷いなくcodingに移れるか、教えてください
