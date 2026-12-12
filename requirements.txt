@@ -24,3 +24,7 @@ requests==2.34.2
 typing_extensions==4.16.0
 uritemplate==4.2.0
 urllib3==2.8.0
+
+google-genai>=1.0.0
+PyYAML>=6.0.2
+pytest>=8.3.0
