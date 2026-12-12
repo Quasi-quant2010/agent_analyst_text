@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from src.main import cleanup_old_work_dirs, main, prepare_run_directories
+from stock_analysis_note import cleanup_old_work_dirs, main, prepare_run_directories
 from src.step1_gmail import run_step1_extract_gmail, update_mail_label
 from src.step2_gemini import run_step2_gemini_analysis
 from src.step3_drive import run_step3_save_google_docs
