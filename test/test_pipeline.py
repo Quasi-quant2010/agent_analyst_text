@@ -149,7 +149,7 @@ def test_fail_fast_returns_exit_code_1(tmp_path: Path, sample_params: dict) -> N
 	import yaml
 	cfg_path.write_text(yaml.safe_dump(sample_params), encoding="utf-8")
 
-	with patch("src.main.initialize_clients", side_effect=RuntimeError("Auth failure")), \
-		 patch("sys.argv", ["main.py", "--config", str(cfg_path)]):
+	with patch("stock_analysis_note.initialize_clients", side_effect=RuntimeError("Auth failure")), \
+		 patch("sys.argv", ["stock_analysis_note.py", "--config", str(cfg_path)]):
 		exit_code = main()
 		assert exit_code == 1
