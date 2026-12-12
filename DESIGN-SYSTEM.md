@@ -34,36 +34,26 @@ Raspberry Pi のメモリ制約を考慮し、大量のテキストデータを�
 アプリケーションコード、ジョブ設定・プロンプト、中間データ（`WORK/`）、およびシークレット情報を明確に分離した構成とする。
 
 ```text
-/path/to/secrets/                 # 【実行ディレクトリ外】GCP認証キー・トークン格納フォルダ
-└── （GCP連携用シークレットキー群）   # 実行時に外部参照（Git管理・プロジェクト配下から隔離）
-
-securities-analysis-agent/        # プロジェクトルート（実行ディレクトリ）
+agent_analyst_text/               # プロジェクトルート（親フォルダ）
+├── stock_analysis_note.py        # エントリーポイント
 ├── config/
-│   └── job_params.yaml           # ジョブパラメータ（Gmail抽出条件、Drive保存先、シークレットパス等）
+│   └── job_params.yaml           # ジョブパラメータ
 ├── prompts/
-│   └── analysis_prompt.md        # 証券分析用プロンプト（出力タイトル命名規則を含む）
+│   └── analysis_prompt.md        # 証券分析用プロンプト
 ├── src/
-│   ├── main.py                   # Step 1 〜 Step 3 を順次実行するエントリーポイント
-│   ├── auth.py                   # 外部フォルダからのシークレット読み込み・GCP認証処理
-│   ├── step1_gmail.py            # Step 1: Gmail抽出 → 1メール1JSONで WORK/step1/output/ へ保存
-│   ├── step2_gemini.py           # Step 2: ファイル名配列をループし、1件ずつJSONを都度readして分析
-│   └── step3_drive.py            # Step 3: 生成された .md を Google Docs 形式で Drive 指定フォルダへ保存
-├── tests/                        # 単体テストコード（pytest）
-├── WORK/                         # ステップ間データ受け渡し用ワーキングディレクトリ
-│   ├── step1/
-│   │   ├── input/                # 実行時に適用した抽出条件パラメータ
-│   │   └── output/               # 抽出した個別メールJSON群（1通1ファイル）
-│   ├── step2/
-│   │   ├── input/                # 処理対象となるJSONファイル名の一覧リスト（実体は持たない）
-│   │   └── output/               # Gemini API が生成した分析結果（<指定タイトル>.md）
-│   └── step3/
-│       ├── input/                # Step 2 output の分析結果（.md）
-│       └── output/               # 作成された Google Docs のメタデータ・保存結果ログ
-├── requirements.txt              # Python依存ライブラリ一覧
-└── README.md                     # 環境構築・cron設定手順書
+│   ├── __init__.py
+│   ├── auth.py                   # X.509 WIF + Secret Manager 認証処理
+│   ├── step1_gmail.py            # Step 1: Gmail抽出・ラベル付け替え
+│   ├── step2_gemini.py           # Step 2: Gemini API 分析（逐次read）
+│   └── step3_drive.py            # Step 3: Google Docs 変換・保存
+├── tests/
+│   └── test_pipeline.py          # 単体テスト（import先を stock_analysis_note に更新）
+├── WORK/
+├── logs/
+├── .gitignore
+├── requirements.txt
+└── README.md
 ```
-
----
 
 ## 2. GCP連携・認証・シークレット管理仕様（※詳細確定予定）
 
