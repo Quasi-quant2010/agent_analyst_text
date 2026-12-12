@@ -11,6 +11,15 @@ python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 ```
 
+# 単体テスト（外部APIモック）
+.venv/bin/pytest -v
+
+# ドライラン（Google Docs作成・Gmailラベル変更を行わずに動作確認）
+.venv/bin/python stock_analysis_note.py --dry-run
+
+# 本番実行
+.venv/bin/python stock_analysis_note.py
+
 # agent_analyst_text
 ## test
 - gmailのあるラベルAをラベルBに変更する
