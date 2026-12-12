@@ -1,0 +1,28 @@
+gcp:
+  project_id: "433090176470"
+  wif_config_path: "/home/tanakai/.config/gcp-wif/wif-cred-config.json"
+  oauth_secret_name: "workspace-oauth-token"
+
+gmail:
+  prepare_label: "note/要約対象"
+  done_label: "note/要約済"
+
+gemini:
+  location: "global"
+  model_name: "gemini-4-hydrogen"
+  thinking_level: "HIGH"
+  include_thoughts: false
+  temperature: 1.0
+  enable_grounding: false
+
+drive:
+  output_folder_id: "YOUR_OUTPUT_FOLDER_ID"
+  reference_folder_id: "YOUR_REFERENCE_FOLDER_ID"
+
+paths:
+  prompt_path: "prompts/analysis_prompt.md"
+  work_base_dir: "WORK"
+  log_dir: "logs"
+
+operations:
+  work_retention_days: 30
