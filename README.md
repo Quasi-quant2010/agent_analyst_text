@@ -2,13 +2,14 @@
 
 Raspberry Pi 上で `cron` により定期実行し、Gmail の対象メール（`note/要約対象`）を Gemini API で分析し、Google ドキュメントとして Google Drive に保存するバッチエージェントです。
 
-## 1. セットアップ手順
+## セットアップ手順
 
 ```bash
 cd ~/securities-analysis-agent
 python3 -m venv .venv
 .venv/bin/pip install --upgrade pip
 .venv/bin/pip install -r requirements.txt
+```
 
 # agent_analyst_text
 ## test
