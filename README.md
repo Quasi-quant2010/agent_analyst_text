@@ -27,3 +27,10 @@ python3 -m venv .venv
   - ラベルB＝note/要約済
 - 「note/要約対象」「note/要約済」はサブラベルで、ラベル（親ラベル）はnoteという状況
 - `python replace_label.py --dry-run`
+
+# cron
+
+```bash
+# cron 定期実行設定例（毎日 07:00 実行）
+0 7 * * * /home/tanakai/agent_analyst_text/.venv/bin/python /home/tanakai/agent_analyst_text/stock_analysis_note.py >> /home/tanakai/agent_analyst_text/logs/cron.log 2>&1
+```
