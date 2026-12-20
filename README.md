@@ -11,10 +11,10 @@ python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 ```
 
-# 単体テスト（外部APIモック）
+## 単体テスト（外部APIモック）
 .venv/bin/pytest -v
 
-# ドライラン（Google Docs作成・Gmailラベル変更を行わずに動作確認）
+## ドライラン（Google Docs作成・Gmailラベル変更を行わずに動作確認）
 .venv/bin/python stock_analysis_note.py --dry-run
 
 # 本番実行
