@@ -1,13 +1,13 @@
 import base64
 import json
-import os
-import time
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+import yaml
 
 from stock_analysis_note import cleanup_old_work_dirs, main, prepare_run_directories
+from src.auth import build_workspace_oauth_credentials, initialize_clients
 from src.step1_gmail import run_step1_extract_gmail, update_mail_label
 from src.step2_gemini import run_step2_gemini_analysis
 from src.step3_drive import run_step3_save_google_docs
@@ -19,8 +19,8 @@ def sample_params(tmp_path: Path) -> dict:
 	prompt_file.write_text("分析システムプロンプト", encoding="utf-8")
 	return {
 		"gcp": {
-			"project_id": "433090176470",
-			"wif_config_path": "/mock/path/wif.json",
+			"project_id": "$GCP_PROJECT_ID",
+			"wif_config_path": "$HOME/.config/gcp-wif/wif-cred-config.json",
 			"oauth_secret_name": "workspace-oauth-token",
 		},
 		"gmail": {
@@ -48,6 +48,86 @@ def sample_params(tmp_path: Path) -> dict:
 			"work_retention_days": 30,
 		},
 	}
+
+
+def test_initialize_clients_expands_env_vars(
+	tmp_path: Path,
+	sample_params: dict,
+	monkeypatch: pytest.MonkeyPatch,
+) -> None:
+	monkeypatch.setenv("HOME", str(tmp_path))
+	monkeypatch.setenv("GCP_PROJECT_ID", "mock-gcp-project-123")
+	monkeypatch.delenv("WIF_CONFIG_PATH", raising=False)
+	monkeypatch.delenv("OAUTH_SECRET_NAME", raising=False)
+
+	mock_wif_creds = MagicMock()
+	mock_oauth_creds = MagicMock()
+	expected_wif_path = str(tmp_path / ".config" / "gcp-wif" / "wif-cred-config.json")
+
+	with patch("src.auth.google.auth.load_credentials_from_file", return_value=(mock_wif_creds, None)) as mock_load, \
+		 patch("src.auth.build_workspace_oauth_credentials", return_value=mock_oauth_creds) as mock_oauth, \
+		 patch("src.auth.build") as mock_build, \
+		 patch("src.auth.genai.Client") as mock_genai:
+		initialize_clients(sample_params)
+
+		mock_load.assert_called_once_with(expected_wif_path)
+		mock_oauth.assert_called_once_with(mock_wif_creds, "mock-gcp-project-123", "workspace-oauth-token")
+		assert mock_build.call_count == 3
+		mock_genai.assert_called_once_with(
+			vertexai=True,
+			credentials=mock_wif_creds,
+			project="mock-gcp-project-123",
+			location="global",
+		)
+
+
+def test_initialize_clients_raises_on_missing_project_id(
+	tmp_path: Path,
+	sample_params: dict,
+	monkeypatch: pytest.MonkeyPatch,
+) -> None:
+	monkeypatch.setenv("HOME", str(tmp_path))
+	monkeypatch.delenv("GCP_PROJECT_ID", raising=False)
+	monkeypatch.delenv("WIF_CONFIG_PATH", raising=False)
+
+	with patch("src.auth.google.auth.load_credentials_from_file", return_value=(MagicMock(), None)):
+		with pytest.raises(ValueError, match="GCP_PROJECT_ID"):
+			initialize_clients(sample_params)
+
+
+def test_initialize_clients_raises_on_unexpanded_wif_path(
+	sample_params: dict,
+	monkeypatch: pytest.MonkeyPatch,
+) -> None:
+	sample_params["gcp"]["wif_config_path"] = "$UNSET_WIF_DIR/wif-cred-config.json"
+	monkeypatch.delenv("WIF_CONFIG_PATH", raising=False)
+	monkeypatch.delenv("UNSET_WIF_DIR", raising=False)
+
+	with pytest.raises(ValueError, match="WIF_CONFIG_PATH"):
+		initialize_clients(sample_params)
+
+
+def test_build_workspace_oauth_credentials_clears_secret_dict() -> None:
+	captured_secret = {
+		"token": "mock_token",
+		"refresh_token": "mock_refresh",
+		"client_id": "mock_client_id",
+		"client_secret": "mock_client_secret",
+	}
+	mock_sm_instance = MagicMock()
+	mock_sm_instance.access_secret_version.return_value.payload.data = b"{}"
+
+	with patch("src.auth.secretmanager.SecretManagerServiceClient", return_value=mock_sm_instance), \
+		 patch("src.auth.json.loads", return_value=captured_secret), \
+		 patch("src.auth.OAuthCredentials") as mock_oauth_cls, \
+		 patch("src.auth.Request"):
+		build_workspace_oauth_credentials(MagicMock(), "mock-gcp-project-123", "workspace-oauth-token")
+
+		mock_sm_instance.access_secret_version.assert_called_once_with(
+			request={"name": "projects/mock-gcp-project-123/secrets/workspace-oauth-token/versions/latest"}
+		)
+		mock_oauth_cls.return_value.refresh.assert_called_once()
+		assert captured_secret == {}
 
 
 def test_step1_extract_and_zero_stop(tmp_path: Path, sample_params: dict) -> None:
@@ -146,7 +226,6 @@ def test_cleanup_old_work_dirs(tmp_path: Path) -> None:
 
 def test_fail_fast_returns_exit_code_1(tmp_path: Path, sample_params: dict) -> None:
 	cfg_path = tmp_path / "job_params.yaml"
-	import yaml
 	cfg_path.write_text(yaml.safe_dump(sample_params), encoding="utf-8")
 
 	with patch("stock_analysis_note.initialize_clients", side_effect=RuntimeError("Auth failure")), \
