@@ -4,13 +4,13 @@
 
 ### 1.1 システム概要・処理フロー
 本システムは、自宅プライベートネットワーク上の Raspberry Pi（24時間稼働）において `cron` により定期実行される証券分析バッチエージェントである。
-GCP を認証・API利用のハブとして Google Workspace（Gmail / Google Drive / Google Docs）および Gemini API と連携する。
+GCP を認証・シークレット管理のハブとして Google Workspace（Gmail / Google Drive / Google Docs）および Gemini Developer API と連携する。
 Raspberry Pi のメモリ制約を考慮し、大量のテキストデータをオンメモリに一括展開せず、各ステップの入出力をすべてローカルディスク上の実行単位作業ディレクトリ（`WORK/<YYYYMMDD_HHMMSS>/`）に保存しながらパイプライン処理を行う。
 
 - **Step 1（Gmail抽出：Raspberry Pi → Gmail）**
   - `WORK/step1/input/`: ジョブパラメータファイルから読み込んだメール抽出条件（`gmail.prepare_label`）を保存する。
   - `WORK/step1/output/`: 抽出条件に合致した対象メール（複数件想定）を取得し、**1メールにつき1つのJSONファイル**（`{message_id, received_at, subject, body}` を格納）として個別にディスクへ保存する。
-- **Step 2（Gemini API分析：Raspberry Pi → Gemini API）**
+- **Step 2（Gemini API分析：Raspberry Pi → Gemini Developer API）**
   - `WORK/step2/input/`: Step 1 で保存されたJSONファイル群の**ファイル名（パス）一覧**のみを定義・保持し、JSONオブジェクトの中身は一括ロードしない。
   - **メモリ省力化処理（逐次読み込み）**: メモリ上には対象JSONファイルの「ファイル名配列（`Array<json_filename>`）」のみを載せ、`for` ループ内で1件ずつ該当ファイルの実体（`{メール受信日, メール件名, メール本文}`）をディスクから都度 `read` して Gemini API へ送信・分析する。1件の分析・保存が完了するごとにメモリ上のオブジェクトを解放する。
   - `WORK/step2/output/`: 分析結果をプロンプト内の命名規則に従ったタイトル（拡張子 `.md`）で1件ずつディスクに保存する。
@@ -25,11 +25,11 @@ Raspberry Pi のメモリ制約を考慮し、大量のテキストデータを�
 - **実行基盤**: Raspberry Pi（Linux / `cron` による定期実行）
 - **開発言語**: Python 3.x（仮想環境 `venv` を利用）
 - **連携クラウド・API**:
-  - **GCP（Google Cloud Platform）**: Google Workspace 連携の認証・権限管理ハブ、および Gemini API 利用基盤
+  - **GCP（Google Cloud Platform）**: WIF 認証および Secret Manager によるシークレット管理ハブ
   - **Gmail API**: 対象メールの検索・取得および処理完了後のラベル更新（`gmail.modify`）
-  - **Gemini API（Vertex AI 経由 / `google-genai` SDK）**: メール本文の証券分析・Markdownレポート生成
+  - **Gemini API（Gemini Developer API / `google-genai` SDK）**: メール本文の証券分析・Markdownレポート生成
   - **Google Drive API / Google Docs API**: Markdown テキストからの Google ドキュメント変換・指定ディレクトリへの保存（および必要に応じた過去分析の参照）
-- **シークレット管理**: GCP連携用の認証基盤（X.509 WIF 設定・証明書）は実行ディレクトリ外の隔離フォルダ（`$HOME/.config/gcp-wif/` 等）に配置し、OAuth 2.0 認証情報の正本は GCP Secret Manager（`$OAUTH_SECRET_NAME`）で管理する。
+- **シークレット管理**: GCP連携用の認証基盤（X.509 WIF 設定・証明書）は実行ディレクトリ外の隔離フォルダ（`$HOME/.config/gcp-wif/` 等）に配置し、OAuth 2.0 認証情報（`$OAUTH_SECRET_NAME`）および Gemini API キー（`$GEMINI_API_KEY_SECRET_NAME`）の正本は GCP Secret Manager で管理する。
 
 ### 1.3 ディレクトリ構成
 アプリケーションコード、ジョブ設定・プロンプト、中間データ（`WORK/`）、および認証基盤（`$HOME/.config` / `$HOME/.secrets`）を明確に分離した構成とする。
@@ -37,8 +37,12 @@ Raspberry Pi のメモリ制約を考慮し、大量のテキストデータを�
 ```text
 agent_analyst_text/               # プロジェクトルート（親フォルダ）
 ├── stock_analysis_note.py        # エントリーポイント
+├── verify_gemini_sm.py           # Secret Manager 経由の Gemini Developer API 疎通確認
 ├── config/
 │   └── job_params.yaml           # ジョブパラメータ
+├── docs/
+│   ├── DESIGN-SYSTEM.md          # 要件定義書（本ファイル）
+│   └── DESIGN-AUTH.md            # GCP認証・認可・シークレット管理仕様
 ├── prompts/
 │   └── analysis_prompt.md        # 証券分析用プロンプト
 ├── src/
@@ -58,15 +62,15 @@ agent_analyst_text/               # プロジェクトルート（親フォル�
 
 ## 2. GCP連携・認証・シークレット管理仕様
 
-本システム（`Raspberry Pi ⇔ GCP ⇔ Vertex AI / Google Workspace`）の認証・認可は、GCP（`$GCP_PROJECT_ID`）をハブとした2段階構造（左：認証／右：認可）で設計する。
+本システム（`Raspberry Pi ⇔ GCP ⇔ Gemini Developer API / Google Workspace`）の認証・認可は、GCP（`$GCP_PROJECT_ID`）をハブとした2段階構造（左：認証／右：認可）で設計する。
 **アーキテクチャ比較・構築前提・詳細仕様は別紙 [`DESIGN-AUTH.md`](./DESIGN-AUTH.md) を参照すること。**
 
 - **認証（Raspberry Pi → GCP）**: 静的な SA キーやローカルの平文 `token.json` は保持せず、**X.509 クライアント証明書ローテーション ＋ Workload Identity Federation（WIF）** によって短期認証情報（`wif_creds`）を動的発行する。
 - **認可（GCP → 各 API）**:
-  - **Vertex AI（Gemini API）**: `wif_creds` に紐づく SA の IAM ロールで直接認可する（静的 API キー不要）。
+  - **Gemini Developer API**: Google AI Studio 発行の API キーを **GCP Secret Manager（`$GEMINI_API_KEY_SECRET_NAME`、デフォルト: `gemini-api-key`）に正本登録**し、`wif_creds`（`roles/secretmanager.secretAccessor`）でオンメモリ取得して `genai.Client(api_key=...)` で接続する（ローカル平文保持禁止、有料枠前提）。
   - **Google Workspace（Gmail / Drive / Docs）**: 個人アカウントのため、**GCP Secret Manager（`$OAUTH_SECRET_NAME`）を正本**とした OAuth 2.0 ユーザー委任を採用する。実行時にオンメモリでアクセストークンをリフレッシュし、完了後 `finally` ブロックで取得元辞書を即座に破棄する（ディスク・ログ出力禁止）。
 - **シークレット配置・権限**: 認証基盤はリポジトリ外（`$HOME/.config/gcp-wif/` 等）に隔離し、実行ユーザー（`$USER`）所有で **フォルダ `chmod 700` ／ ファイル `chmod 600`** を維持する（本エージェントは読み取りのみ）。
-- **設定値の外部化**: プロジェクト ID・WIF パス・シークレット名・Vertex AI リージョンはコードに直書きせず、`config/job_params.yaml` および環境変数（`$GCP_PROJECT_ID`, `$WIF_CONFIG_PATH`, `$OAUTH_SECRET_NAME` 等）から読み込む。
+- **設定値の外部化**: プロジェクト ID・WIF パス・シークレット名（OAuth 用 / Gemini API キー用）はコードに直書きせず、`config/job_params.yaml` および環境変数（`$GCP_PROJECT_ID`, `$WIF_CONFIG_PATH`, `$OAUTH_SECRET_NAME`, `$GEMINI_API_KEY_SECRET_NAME` 等）から読み込む。
 - **適用 OAuth スコープ**: `gmail.modify` / `drive` / `documents` / `spreadsheets`（将来拡張用）
 
 ## 3. 入力データ仕様（Gmail抽出と冪等性の担保）
@@ -89,8 +93,9 @@ agent_analyst_text/               # プロジェクトルート（親フォル�
 ## 4. Gemini API 分析・プロンプト仕様
 
 ### 4.1 モデルとパラメータ設定（`job_params.yaml` 外部管理）
-Gemini API（Vertex AI 経由 `google-genai` SDK）の呼び出し設定はコード内にハードコーディングせず、すべて `config/job_params.yaml` の `gemini` セクションから動的に読み込んで `GenerateContentConfig` へ適用する。
+Gemini API（Gemini Developer API / `google-genai` SDK、Secret Manager 経由でオンメモリ取得した API キーを使用）の呼び出し設定はコード内にハードコーディングせず、すべて `config/job_params.yaml` の `gemini` セクションから動的に読み込んで `GenerateContentConfig` へ適用する。
 
+- **API キー参照先（`gemini.api_key_secret_name`）**: GCP Secret Manager のシークレット名（デフォルト: `"gemini-api-key"`）を指定する（環境変数 `GEMINI_API_KEY_SECRET_NAME` で上書き可）。
 - **使用モデル名（`gemini.model_name`）**: `job_params.yaml` に定義された `"gemini-4-hydrogen"` を使用する。
 - **思考機能（`gemini.thinking_level` / `gemini.include_thoughts`）**:
   - `job_params.yaml` の `thinking_level`（デフォルト: `"HIGH"`）を `types.ThinkingConfig` に指定する。
@@ -154,4 +159,34 @@ Gemini API（Vertex AI 経由 `google-genai` SDK）の呼び出し設定はコ�
 ### 6.3 エラーハンドリング・リトライ方針（フェイルファスト）
 - **単一メール失敗時の即時停止・リトライなし**:
   - 複数メールをループ処理している途中で、単一メールの取得・Gemini API 分析・Google Docs 保存のいずれかが失敗した場合、**そのメールをスキップして次へ進むことはせず、また自動リトライも行わずに処理を即時終了（異常終了：終了コード `1`）する。**
-  - 異常終了時、失敗したメールの Gmail ラベルは `prepare_label` のまま維持されるため、原因解消後の次回実行時に再処理
+  - 異常終了時、失敗したメールの Gmail ラベルは `prepare_label` のまま維持されるため、原因解消後の次回実行時に再処理される（※異常終了前に Step 3 まで正常完了したメールについてはラベル付け替え済みのため重複処理されない）。
+- **API 呼び出し制御**: ネットワーク断や API エラー（429 / 5xx / 認証エラー等）が発生した場合は例外を捕捉してエラー詳細をログへ出力し、リトライループに入らず即時停止する。
+
+### 6.4 ログ出力仕様
+- **出力先**: 標準出力（`stdout` / `stderr`）およびローカルログファイル（例: `logs/agent_<YYYYMMDD>.log`、※`.gitignore` 対象）に処理開始・抽出件数・各メールの処理結果・エラー内容を出力する。
+- **セキュリティ配慮**: ログにはメール本文の全量や認証トークン・シークレット情報を出力しない。
+
+## 7. Gemini CLIへのコーディング指示・制約事項
+
+### 7.1 作業ディレクトリ境界と操作権限（サンドボックス制約）
+Gemini CLI によるコーディング・ファイル操作・テスト実行においては、**Gemini CLI を起動したプロジェクトルートディレクトリ（`agent_analyst_text/`）を「親フォルダ」**とし、以下のアクセス権限ルールを厳守すること。
+
+- **親フォルダ配下の権限（フルアクセス許可）**:
+  - 親フォルダおよびそのサブディレクトリ配下（`src/`, `config/`, `docs/`, `prompts/`, `tests/`, `WORK/`, `logs/` 等）においては、ファイル・ディレクトリの作成、読み取り、編集、削除、移動（`mv`）、権限変更、スクリプト実行のすべて（`chmod 777` に相当する操作権限）を許可する。
+- **親フォルダより上の階層・外部ディレクトリへの制約**:
+  - 原則として、相対パス（`../`）または絶対パスを用いた**親フォルダより上の階層へのファイル操作（作成・編集・削除・`mv` による移動・権限変更）を一切禁止する**。
+  - **【例外：認証基盤ディレクトリの読み取り専用許可】**:
+    - 対象ディレクトリ: `$HOME/.config`（配下の `gcp-wif/` を含む）および `$HOME/.secrets`
+    - パーミッション要件: 実行ユーザー（`$USER`）所有のもと、**対象フォルダ（サブフォルダ含む）は `chmod 700`、格納ファイルは `chmod 600`** として保護される前提とする。
+    - 許可される操作: **アプリケーション実行時（`src/auth.py` 等）における、上記ディレクトリ・ファイルに対する「読み取り（Read）のみ」を許可**する。同ディレクトリ配下への新規作成・書き込み・上書き・`chmod` 変更・`mv` による移動・削除はいかなる場合も厳禁とする。
+  - **開発・テスト時の隔離**: Gemini CLI 自身の開発作業および単体テスト（`pytest`）実行中は、上記外部ディレクトリ（`$HOME/.config`、`$HOME/.secrets`）を直接参照・閲覧せず、すべてモックで代替すること。
+
+### 7.2 実装・コーディング規約
+- **ハードコーディングの禁止**: GCP プロジェクト ID、WIF パス、Secret Manager 名（OAuth 用 / Gemini API キー用）、Gmail ラベル名（`prepare_label`, `done_label`）、Google Drive フォルダ ID、Gemini モデル名・パラメータはすべて `config/job_params.yaml` または環境変数から読み込み、ソースコード内への直書きを禁止する。
+- **省メモリ設計の徹底**: Raspberry Pi のメモリ制約を考慮し、複数メール処理時は全メール本文を一括でメモリに展開せず、JSON ファイル名（パス）配列のみを保持してループ内で 1 件ずつディスクから読み込み・解放する構造を厳守する。
+- **ドライランモード（`--dry-run`）の実装必須**: `stock_analysis_note.py` に `--dry-run` オプションを実装し、指定時は実際の Google Docs 作成および Gmail ラベル付け替え（`prepare_label` → `done_label`）をスキップして予定内容のみをログ出力すること。
+- **モジュール分割と可読性**: 認証（`auth.py`）、Gmail 抽出・ラベル更新（`step1_gmail.py`）、Gemini 分析（`step2_gemini.py`）、Google Docs 保存（`step3_drive.py`）を疎結合に分離し、Python の型ヒントを付与すること。
+
+### 7.3 テスト要件（`pytest`）
+- **外部依存の完全モック化**: 7.1 のディレクトリ境界制約および本番環境保護のため、`tests/` 配下に実装する単体テストでは、Gmail API、Google Drive API、Google Docs API、Gemini Developer API、GCP Secret Manager、および外部 WIF 認証ファイル読み込みをすべてモック化すること。
+- **テスト領域の完結**: テスト実行時に生成するダミーの `WORK/` ディレクトリや一時ファイルはすべて親フォルダ配下（`pytest` の `tmp_path` フィクスチャ等）で完結させ、親フォルダ外に痕跡を残さないこと。

@@ -7,7 +7,11 @@ import pytest
 import yaml
 
 from stock_analysis_note import cleanup_old_work_dirs, main, prepare_run_directories
-from src.auth import build_workspace_oauth_credentials, initialize_clients
+from src.auth import (
+	build_gemini_developer_client,
+	build_workspace_oauth_credentials,
+	initialize_clients,
+)
 from src.step1_gmail import run_step1_extract_gmail, update_mail_label
 from src.step2_gemini import run_step2_gemini_analysis
 from src.step3_drive import run_step3_save_google_docs
@@ -28,7 +32,7 @@ def sample_params(tmp_path: Path) -> dict:
 			"done_label": "note/要約済",
 		},
 		"gemini": {
-			"location": "global",
+			"api_key_secret_name": "gemini-api-key",
 			"model_name": "gemini-4-hydrogen",
 			"thinking_level": "HIGH",
 			"include_thoughts": False,
@@ -59,26 +63,36 @@ def test_initialize_clients_expands_env_vars(
 	monkeypatch.setenv("GCP_PROJECT_ID", "mock-gcp-project-123")
 	monkeypatch.delenv("WIF_CONFIG_PATH", raising=False)
 	monkeypatch.delenv("OAUTH_SECRET_NAME", raising=False)
+	monkeypatch.delenv("GEMINI_API_KEY_SECRET_NAME", raising=False)
 
 	mock_wif_creds = MagicMock()
+	mock_sm_client = MagicMock()
 	mock_oauth_creds = MagicMock()
+	mock_genai_client = MagicMock()
 	expected_wif_path = str(tmp_path / ".config" / "gcp-wif" / "wif-cred-config.json")
 
 	with patch("src.auth.google.auth.load_credentials_from_file", return_value=(mock_wif_creds, None)) as mock_load, \
+		 patch("src.auth.secretmanager.SecretManagerServiceClient", return_value=mock_sm_client) as mock_sm_cls, \
 		 patch("src.auth.build_workspace_oauth_credentials", return_value=mock_oauth_creds) as mock_oauth, \
-		 patch("src.auth.build") as mock_build, \
-		 patch("src.auth.genai.Client") as mock_genai:
-		initialize_clients(sample_params)
+		 patch("src.auth.build_gemini_developer_client", return_value=mock_genai_client) as mock_gemini, \
+		 patch("src.auth.build") as mock_build:
+		clients = initialize_clients(sample_params)
 
 		mock_load.assert_called_once_with(expected_wif_path)
-		mock_oauth.assert_called_once_with(mock_wif_creds, "mock-gcp-project-123", "workspace-oauth-token")
-		assert mock_build.call_count == 3
-		mock_genai.assert_called_once_with(
-			vertexai=True,
-			credentials=mock_wif_creds,
-			project="mock-gcp-project-123",
-			location="global",
+		mock_sm_cls.assert_called_once_with(credentials=mock_wif_creds)
+		mock_oauth.assert_called_once_with(
+			mock_wif_creds,
+			"mock-gcp-project-123",
+			"workspace-oauth-token",
+			sm_client=mock_sm_client,
 		)
+		mock_gemini.assert_called_once_with(
+			mock_sm_client,
+			"mock-gcp-project-123",
+			"gemini-api-key",
+		)
+		assert mock_build.call_count == 3
+		assert clients.genai_client is mock_genai_client
 
 
 def test_initialize_clients_raises_on_missing_project_id(
@@ -89,6 +103,8 @@ def test_initialize_clients_raises_on_missing_project_id(
 	monkeypatch.setenv("HOME", str(tmp_path))
 	monkeypatch.delenv("GCP_PROJECT_ID", raising=False)
 	monkeypatch.delenv("WIF_CONFIG_PATH", raising=False)
+	monkeypatch.delenv("OAUTH_SECRET_NAME", raising=False)
+	monkeypatch.delenv("GEMINI_API_KEY_SECRET_NAME", raising=False)
 
 	with patch("src.auth.google.auth.load_credentials_from_file", return_value=(MagicMock(), None)):
 		with pytest.raises(ValueError, match="GCP_PROJECT_ID"):
@@ -104,6 +120,22 @@ def test_initialize_clients_raises_on_unexpanded_wif_path(
 	monkeypatch.delenv("UNSET_WIF_DIR", raising=False)
 
 	with pytest.raises(ValueError, match="WIF_CONFIG_PATH"):
+		initialize_clients(sample_params)
+
+
+def test_initialize_clients_raises_on_missing_gemini_secret_name(
+	tmp_path: Path,
+	sample_params: dict,
+	monkeypatch: pytest.MonkeyPatch,
+) -> None:
+	sample_params["gemini"]["api_key_secret_name"] = ""
+	monkeypatch.setenv("HOME", str(tmp_path))
+	monkeypatch.setenv("GCP_PROJECT_ID", "mock-gcp-project-123")
+	monkeypatch.delenv("WIF_CONFIG_PATH", raising=False)
+	monkeypatch.delenv("OAUTH_SECRET_NAME", raising=False)
+	monkeypatch.delenv("GEMINI_API_KEY_SECRET_NAME", raising=False)
+
+	with pytest.raises(ValueError, match="GEMINI_API_KEY_SECRET_NAME"):
 		initialize_clients(sample_params)
 
 
@@ -128,6 +160,36 @@ def test_build_workspace_oauth_credentials_clears_secret_dict() -> None:
 		)
 		mock_oauth_cls.return_value.refresh.assert_called_once()
 		assert captured_secret == {}
+
+
+def test_build_gemini_developer_client_reads_secret_and_strips() -> None:
+	mock_sm_instance = MagicMock()
+	mock_sm_instance.access_secret_version.return_value.payload.data = b"mock-api-key-value\n"
+
+	with patch("src.auth.genai.Client") as mock_genai_cls:
+		client = build_gemini_developer_client(
+			mock_sm_instance,
+			"mock-gcp-project-123",
+			"gemini-api-key",
+		)
+
+		mock_sm_instance.access_secret_version.assert_called_once_with(
+			request={"name": "projects/mock-gcp-project-123/secrets/gemini-api-key/versions/latest"}
+		)
+		mock_genai_cls.assert_called_once_with(api_key="mock-api-key-value")
+		assert client is mock_genai_cls.return_value
+
+
+def test_build_gemini_developer_client_raises_on_empty_secret() -> None:
+	mock_sm_instance = MagicMock()
+	mock_sm_instance.access_secret_version.return_value.payload.data = b"   \n"
+
+	with pytest.raises(ValueError, match="gemini-api-key"):
+		build_gemini_developer_client(
+			mock_sm_instance,
+			"mock-gcp-project-123",
+			"gemini-api-key",
+		)
 
 
 def test_step1_extract_and_zero_stop(tmp_path: Path, sample_params: dict) -> None:
@@ -161,7 +223,7 @@ def test_full_pipeline_mocked(tmp_path: Path, sample_params: dict) -> None:
 	}
 	encoded_body = base64.urlsafe_b64encode("米国金利と半導体サイクルの分析".encode("utf-8")).decode("utf-8")
 	mock_gmail.users().messages().get().execute.return_value = {
-		"internalDate": "1765500000000",
+		"internalDate": "1765500000000",  # モック受信日時 (Unix ms)
 		"payload": {
 			"headers": [
 				{"name": "Subject", "value": "テスト市況レポート"},
