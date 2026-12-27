@@ -1,3 +1,7 @@
+# 残タスク
+- key rotation for gemini api key
+- pronpt
+
 # 証券分析バッチエージェント (agent_analyst_text)
 
 Raspberry Pi 上で `cron` により定期実行し、Gmail の対象メール（`note/要約対象`）を Gemini Developer API で分析し、Google ドキュメントとして Google Drive に保存するバッチエージェントです。
