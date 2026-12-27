@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -18,6 +19,10 @@ SCOPES = [
 	"https://www.googleapis.com/auth/spreadsheets",
 ]
 
+_UNEXPANDED_VAR_PATTERN = re.compile(
+	r"\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)"
+)
+
 
 @dataclass
 class AuthenticatedClients:
@@ -27,10 +32,69 @@ class AuthenticatedClients:
 	genai_client: genai.Client
 
 
-def load_wif_credentials(wif_config_path: str, default_project_id: str) -> tuple[BaseCredentials, str]:
+def _expand_value(raw_value: str) -> str:
+	"""環境変数（$HOME, $GCP_PROJECT_ID 等）および ~ を展開する。"""
+	return os.path.expanduser(os.path.expandvars(raw_value.strip()))
+
+
+def _resolve_setting(
+	yaml_value: Any,
+	env_var_name: str,
+	*,
+	required: bool = True,
+) -> str:
+	"""
+	環境変数を優先し、未設定の場合は YAML 値内の環境変数表現を展開して返す。
+	未展開の $VAR が残った場合、required=True なら ValueError を送出する。
+	"""
+	env_override = os.environ.get(env_var_name)
+	if env_override is not None and env_override.strip():
+		resolved = _expand_value(env_override)
+	else:
+		raw_str = "" if yaml_value is None else str(yaml_value)
+		resolved = _expand_value(raw_str)
+
+	if _UNEXPANDED_VAR_PATTERN.search(resolved):
+		if required:
+			raise ValueError(
+				f"設定値に未展開の環境変数が含まれています ({env_var_name}): {resolved}"
+			)
+		return ""
+
+	if required and not resolved:
+		raise ValueError(
+			f"必須設定が未設定です。環境変数 {env_var_name} または job_params.yaml を確認してください。"
+		)
+
+	return resolved
+
+
+def load_wif_credentials(
+	wif_config_path: str,
+	default_project_id: str,
+) -> tuple[BaseCredentials, str]:
 	"""X.509 WIF設定ファイル（読み取り専用）からGCP認証情報を取得する。"""
-	wif_creds, detected_project_id = google.auth.load_credentials_from_file(wif_config_path)
-	project_id = detected_project_id or default_project_id
+	resolved_wif_path = _expand_value(wif_config_path)
+	if not resolved_wif_path or _UNEXPANDED_VAR_PATTERN.search(resolved_wif_path):
+		raise ValueError(
+			f"WIF設定ファイルパスが未解決です: {resolved_wif_path}"
+		)
+
+	wif_creds, detected_project_id = google.auth.load_credentials_from_file(
+		resolved_wif_path
+	)
+
+	resolved_default_project = _expand_value(default_project_id)
+	if _UNEXPANDED_VAR_PATTERN.search(resolved_default_project):
+		resolved_default_project = ""
+
+	# GCP_PROJECT_ID 等で明示的に渡された値を優先し、なければ WIF 側の検出値へフォールバックする
+	project_id = resolved_default_project or detected_project_id or ""
+	if not project_id:
+		raise ValueError(
+			"GCPプロジェクトIDが解決できません。環境変数 GCP_PROJECT_ID を設定してください。"
+		)
+
 	return wif_creds, project_id
 
 
@@ -66,9 +130,22 @@ def initialize_clients(job_params: dict[str, Any]) -> AuthenticatedClients:
 	gcp_cfg = job_params["gcp"]
 	gemini_cfg = job_params["gemini"]
 
-	wif_path = os.environ.get("WIF_CONFIG_PATH", gcp_cfg["wif_config_path"])
-	secret_name = os.environ.get("OAUTH_SECRET_NAME", gcp_cfg["oauth_secret_name"])
-	default_project_id = str(gcp_cfg["project_id"])
+	wif_path = _resolve_setting(
+		gcp_cfg.get("wif_config_path"),
+		"WIF_CONFIG_PATH",
+		required=True,
+	)
+	secret_name = _resolve_setting(
+		gcp_cfg.get("oauth_secret_name"),
+		"OAUTH_SECRET_NAME",
+		required=True,
+	)
+	# project_id は WIF 認証ファイル側から検出できるケースもあるため required=False で展開する
+	default_project_id = _resolve_setting(
+		gcp_cfg.get("project_id"),
+		"GCP_PROJECT_ID",
+		required=False,
+	)
 
 	wif_creds, project_id = load_wif_credentials(wif_path, default_project_id)
 	oauth_creds = build_workspace_oauth_credentials(wif_creds, project_id, secret_name)
