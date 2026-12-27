@@ -3,7 +3,7 @@
 Raspberry Pi 上で `cron` により定期実行し、Gmail の対象メール（`note/要約対象`）を Gemini API で分析し、Google ドキュメントとして Google Drive に保存するバッチエージェントです。
 
 ## gemini
-- `https://gemini.google.com/app/95faed8af2171c67#3d9e641c62ae2c40`
+- https://gemini.google.com/app/95faed8af2171c67#3d9e641c62ae2c40
 
 ## セットアップ手順
 
