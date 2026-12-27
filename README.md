@@ -1,5 +1,10 @@
 # 残タスク
 - key rotation for gemini api key
+  - [OK] 1. X.509 WIF による GCP 認証成功 (Project: 433090176470)
+  - [OK] 2. Secret Manager からの OAuth トークン展開成功
+  - ① Secret Manager から Gemini API キーをオンメモリ取得する手順
+  - 1. Secret Manager へのキー登録（履歴・改行混入を防ぐ）
+  - 2. キーをローテーションするバッチを作って
 - pronpt
 
 # 証券分析バッチエージェント (agent_analyst_text)
